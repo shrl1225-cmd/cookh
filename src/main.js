@@ -349,10 +349,16 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
           continue;
         }
 
-        // > Memo
+        // > Memo (attach to current step if inside a step, otherwise top-level recipe memo)
         if (line.startsWith('>')) {
           const memoText = line.replace(/^>\s*(메모\s*:\s*)?/, '').trim();
-          if (memoText) memos.push(memoText);
+          if (memoText) {
+            if (currentStep) {
+              currentStep.memos.push(memoText);
+            } else {
+              memos.push(memoText);
+            }
+          }
           continue;
         }
 
@@ -362,7 +368,8 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
           currentStep = {
             action: stepMatch[1].trim(),
             meta: stepMatch[2].trim(),
-            ingredients: []
+            ingredients: [],
+            memos: []
           };
           steps.push(currentStep);
           continue;
@@ -372,7 +379,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
         if (line.startsWith('- ') || line.startsWith('* ')) {
           const body = line.slice(2).trim();
           if (!currentStep) {
-            currentStep = { action: '재료', meta: '', ingredients: [] };
+            currentStep = { action: '재료', meta: '', ingredients: [], memos: [] };
             steps.push(currentStep);
           }
           currentStep.ingredients.push(parseIngredientLine(body));
@@ -1200,7 +1207,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-1.5 min-w-0">
                   <span class="text-[11px] font-bold text-stone-400 num-input">${String(nextIdx + 1).padStart(2, '0')}</span>
-                  <button data-open-tag="${escapeHtml(nextStep.action)}" class="text-xs font-bold px-2.5 py-0.5 rounded-full shrink-0 ${cg.badgeClass}">${escapeHtml(nextStep.action)}</button>
+                  <button data-open-tag="${escapeHtml(nextStep.action)}" class="cursor-pointer text-xs font-bold px-2.5 py-0.5 rounded-full shrink-0 ${cg.badgeClass} hover:opacity-85 active:scale-95 transition">${escapeHtml(nextStep.action)}</button>
                 </div>
                 ${durSec ? `
                   <button data-active-timer="${durSec}" data-active-recipe="${escapeHtml(r.id)}" data-active-step="${nextIdx}" class="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-lg border num-input ${activeTimer ? (activeTimer.remaining <= 0 ? 'bg-rose-600 text-white border-rose-600' : 'bg-stone-900 text-amber-400 border-stone-900') : 'bg-amber-50 border-amber-200 text-amber-900'}">
@@ -1476,9 +1483,22 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
             ` : ''}
 
             ${ingredientsHtml ? `<div class="pl-1 border-t border-stone-100 pt-2">${ingredientsHtml}</div>` : ''}
+            ${st.memos && st.memos.length > 0 ? `
+              <div class="mt-2.5 pt-2 border-t border-stone-100 space-y-1">
+                ${st.memos.map(m => `<p class="border-l-2 border-stone-300 pl-2.5 text-xs text-stone-600 leading-relaxed">${escapeHtml(m)}</p>`).join('')}
+              </div>
+            ` : ''}
           </div>
         `;
       }).join('');
+
+      if (recipe.memos && recipe.memos.length > 0) {
+        stepsContainer.insertAdjacentHTML('afterbegin', `
+          <div class="bg-stone-50 border border-stone-200 rounded-2xl p-3.5 space-y-1.5">
+            ${recipe.memos.map(m => `<p class="border-l-2 border-stone-300 pl-2.5 text-xs text-stone-600 leading-relaxed">${escapeHtml(m)}</p>`).join('')}
+          </div>
+        `);
+      }
 
 
     }
@@ -1666,8 +1686,10 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
 
       // Shared Active (진행중) handler for mobile tab + desktop right panel
       function handleActiveContainerClick(e) {
-        if (e.target.closest('[data-open-tag]')) {
+        const activeTagBtn = e.target.closest('[data-open-tag]');
+        if (activeTagBtn) {
           e.stopPropagation();
+          openTagModal(activeTagBtn.getAttribute('data-open-tag'));
           return;
         }
         const rmBtn = e.target.closest('[data-remove-cart]');
