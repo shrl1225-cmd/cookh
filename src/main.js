@@ -1484,8 +1484,11 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
 
             ${ingredientsHtml ? `<div class="pl-1 border-t border-stone-100 pt-2">${ingredientsHtml}</div>` : ''}
             ${st.memos && st.memos.length > 0 ? `
-              <div class="mt-2.5 pt-2 border-t border-stone-100 space-y-1">
-                ${st.memos.map(m => `<p class="border-l-2 border-stone-300 pl-2.5 text-xs text-stone-600 leading-relaxed">${escapeHtml(m)}</p>`).join('')}
+              <div class="mt-3 rounded-xl bg-amber-50 border border-amber-200 border-l-4 border-l-amber-500 px-3 py-2.5 space-y-1.5">
+                <div class="flex items-center gap-1.5">
+                  <span class="inline-block text-[10px] font-bold tracking-wide px-1.5 py-0.5 rounded bg-amber-500 text-white">메모</span>
+                </div>
+                ${st.memos.map(m => `<p class="text-[13px] font-medium text-amber-950 leading-relaxed">${escapeHtml(m)}</p>`).join('')}
               </div>
             ` : ''}
           </div>
@@ -1494,8 +1497,11 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
 
       if (recipe.memos && recipe.memos.length > 0) {
         stepsContainer.insertAdjacentHTML('afterbegin', `
-          <div class="bg-stone-50 border border-stone-200 rounded-2xl p-3.5 space-y-1.5">
-            ${recipe.memos.map(m => `<p class="border-l-2 border-stone-300 pl-2.5 text-xs text-stone-600 leading-relaxed">${escapeHtml(m)}</p>`).join('')}
+          <div class="rounded-2xl bg-amber-50 border border-amber-200 border-l-4 border-l-amber-500 p-3.5 space-y-1.5">
+            <div class="flex items-center gap-1.5">
+              <span class="inline-block text-[10px] font-bold tracking-wide px-1.5 py-0.5 rounded bg-amber-500 text-white">메모</span>
+            </div>
+            ${recipe.memos.map(m => `<p class="text-[13px] font-medium text-amber-950 leading-relaxed">${escapeHtml(m)}</p>`).join('')}
           </div>
         `);
       }
