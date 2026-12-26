@@ -618,6 +618,8 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
       }
       const deskCount = document.getElementById('desktopActiveCount');
       if (deskCount) deskCount.textContent = String(count);
+      const backCount = document.getElementById('desktopBackActiveCount');
+      if (backCount) backCount.textContent = String(count);
     }
 
     function loadAllRecipes() {
@@ -969,9 +971,34 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
         state.ovenPanelOpen = Boolean(r && (r.ovenDefault || state.ovenSettings[recipeId] || r.tags.includes('베이킹') || r.tags.includes('오븐')));
       }
 
-      document.getElementById('viewList').classList.toggle('hidden', viewName !== 'list');
+      const isWorkspace = (viewName === 'list' || viewName === 'detail');
+      const viewListEl = document.getElementById('viewList');
+      const listSidebarEl = document.getElementById('listSidebar');
+      const rightPaneEl = document.getElementById('rightWorkspacePane');
+      const desktopActiveWrapEl = document.getElementById('desktopActiveWrapper');
+      const viewDetailEl = document.getElementById('viewDetail');
+
+      viewListEl.classList.toggle('hidden', !isWorkspace);
+      viewListEl.classList.toggle('p-4', viewName === 'list');
+      viewListEl.classList.toggle('p-0', viewName === 'detail');
+
+      // On md+ (768px+), listSidebar stays permanently visible & untouched; on mobile, detail hides listSidebar
+      if (listSidebarEl) {
+        listSidebarEl.classList.toggle('hidden', viewName === 'detail');
+        listSidebarEl.classList.toggle('md:block', viewName === 'detail');
+      }
+      if (rightPaneEl) {
+        rightPaneEl.classList.toggle('hidden', viewName === 'list');
+        rightPaneEl.classList.toggle('md:block', viewName === 'list');
+      }
+      if (desktopActiveWrapEl) {
+        desktopActiveWrapEl.classList.toggle('hidden', viewName !== 'list');
+      }
+      if (viewDetailEl) {
+        viewDetailEl.classList.toggle('hidden', viewName !== 'detail');
+      }
+
       document.getElementById('viewActive').classList.toggle('hidden', viewName !== 'active');
-      document.getElementById('viewDetail').classList.toggle('hidden', viewName !== 'detail');
       document.getElementById('viewParser').classList.toggle('hidden', viewName !== 'parser');
       document.getElementById('viewGlossary').classList.toggle('hidden', viewName !== 'glossary');
 
@@ -984,19 +1011,28 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
       if (viewName === 'detail') {
         const recipe = state.recipes.find(r => r.id === state.activeRecipeId);
         btnBack.classList.remove('hidden');
+        btnBack.classList.add('md:hidden');
         btnCart.classList.remove('hidden');
         btnWake.classList.remove('hidden');
         btnRaw.classList.remove('hidden');
-        titleEl.textContent = recipe ? recipe.title : '레시피';
+        titleEl.textContent = window.innerWidth >= 768 ? 'CookLog' : (recipe ? recipe.title : '레시피');
+        const deskTitleEl = document.getElementById('desktopDetailTitle');
+        if (deskTitleEl) deskTitleEl.textContent = recipe ? recipe.title : '레시피';
         renderDetailView();
+        updateSelectedRecipeHighlight();
       } else {
         btnBack.classList.add('hidden');
+        btnBack.classList.remove('md:hidden');
         btnCart.classList.add('hidden');
         btnWake.classList.add('hidden');
         btnRaw.classList.add('hidden');
         if (viewName === 'list') {
           titleEl.textContent = 'CookLog';
-          renderListView();
+          if (!document.getElementById('recipeCardsContainer').children.length) {
+            renderListView();
+          } else {
+            updateSelectedRecipeHighlight();
+          }
           renderActiveView();
         } else if (viewName === 'active') {
           titleEl.textContent = '진행중';
@@ -1030,6 +1066,16 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
 
+    function updateSelectedRecipeHighlight() {
+      const selectedId = state.currentView === 'detail' ? state.activeRecipeId : null;
+      document.querySelectorAll('#recipeCardsContainer [data-open-recipe]').forEach(card => {
+        const isSel = selectedId && card.getAttribute('data-open-recipe') === selectedId;
+        card.classList.toggle('md:ring-2', Boolean(isSel));
+        card.classList.toggle('md:ring-stone-900', Boolean(isSel));
+        card.classList.toggle('md:bg-stone-50', Boolean(isSel));
+      });
+    }
+
     // --- RENDER LIST VIEW ---
     function renderListView() {
       // Always pin 전체 and 베이킹 first
@@ -1054,6 +1100,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
       });
 
       const container = document.getElementById('recipeCardsContainer');
+      const prevScrollTop = container.scrollTop;
       if (filtered.length === 0) {
         container.innerHTML = `<div class="bg-white border border-stone-200 rounded-2xl p-8 text-center text-sm text-stone-500">조건에 맞는 레시피가 없습니다.</div>`;
         return;
@@ -1087,6 +1134,8 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
           </article>
         `;
       }).join('');
+      container.scrollTop = prevScrollTop;
+      updateSelectedRecipeHighlight();
     }
 
     // --- RENDER ACTIVE (진행중) VIEW (Mobile tab + Desktop right panel) ---
@@ -1575,6 +1624,8 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
 
       // Back Button
       document.getElementById('btnBack').addEventListener('click', () => switchView('list'));
+      const btnDesktopBack = document.getElementById('btnDesktopBackToActive');
+      if (btnDesktopBack) btnDesktopBack.addEventListener('click', () => switchView('list'));
 
       // Wake Lock
       document.getElementById('btnWakeLock').addEventListener('click', toggleWakeLock);
@@ -1602,9 +1653,13 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
         const cartBtn = e.target.closest('[data-toggle-cart]');
         if (cartBtn) {
           e.stopPropagation();
-          toggleCart(cartBtn.getAttribute('data-toggle-cart'));
+          const tid = cartBtn.getAttribute('data-toggle-cart');
+          toggleCart(tid);
           renderListView();
           renderActiveView();
+          if (state.currentView === 'detail' && state.activeRecipeId === tid) {
+            renderDetailView();
+          }
           return;
         }
         const card = e.target.closest('[data-open-recipe]');
@@ -1688,6 +1743,8 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
         if (!state.activeRecipeId) return;
         toggleCart(state.activeRecipeId);
         renderDetailView();
+        renderListView();
+        renderActiveView();
       });
 
       // Oven Settings Controls
