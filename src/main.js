@@ -464,11 +464,8 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
     function formatGrams(val) {
       if (!isFinite(val) || val < 0) return '0';
       if (val === 0) return '0';
-      if (val < 10) {
-        const rounded = Math.round(val * 10) / 10;
-        return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-      }
-      return String(Math.round(val));
+      const rounded = Math.round(val * 10) / 10;
+      return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
     }
 
     // Extract time duration in seconds from meta text (e.g. "2시간 30분", "15분", "40초")
