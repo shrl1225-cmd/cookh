@@ -514,6 +514,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
     const STORAGE_KEY_CART = 'cooklog_active_cart_v1';
     const STORAGE_KEY_OVEN = 'cooklog_oven_settings_v1';
     const STORAGE_KEY_SCALES = 'cooklog_recipe_scales_v1';
+    const STORAGE_KEY_OVERRIDES = 'cooklog_recipe_overrides_v1';
 
     function safeStorageGet(key, fallback) {
       try {
@@ -534,6 +535,8 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
       recipes: [],
       searchQuery: '',
       activeCategory: '전체',
+      catExpanded: false,
+      returnView: 'list',
       activeRecipeId: null,
       linkEnabled: true,
       scaleFactor: 1,
@@ -545,6 +548,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
       activeCart: safeStorageGet(STORAGE_KEY_CART, ['braised-short-ribs', 'sourdough-country-loaf']),
       ovenSettings: safeStorageGet(STORAGE_KEY_OVEN, {}),
       savedScales: safeStorageGet(STORAGE_KEY_SCALES, {}),
+      savedOverrides: safeStorageGet(STORAGE_KEY_OVERRIDES, {}),
       ovenPanelOpen: false,
       glossaryColor: 'all',
       wakeLockSentinel: null,
@@ -742,6 +746,44 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
       return '+' + formatTimer(Math.abs(remaining));
     }
 
+    let timerAudioCtx = null;
+
+    function unlockTimerAudio() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!timerAudioCtx) timerAudioCtx = new AudioCtx();
+        if (timerAudioCtx.state === 'suspended') timerAudioCtx.resume();
+      } catch (e) { /* ignore audio unlock errors */ }
+    }
+
+    function playTimerAlarm() {
+      try {
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 300]);
+      } catch (e) {}
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!timerAudioCtx) timerAudioCtx = new AudioCtx();
+        if (timerAudioCtx.state === 'suspended') timerAudioCtx.resume();
+        const now = timerAudioCtx.currentTime;
+        const notes = [880, 1046.5, 1318.5];
+        notes.forEach((freq, idx) => {
+          const osc = timerAudioCtx.createOscillator();
+          const gain = timerAudioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+          gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+          gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.14 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.13);
+          osc.connect(gain);
+          gain.connect(timerAudioCtx.destination);
+          osc.start(now + idx * 0.14);
+          osc.stop(now + idx * 0.14 + 0.14);
+        });
+      } catch (e) { /* ignore audio playback errors */ }
+    }
+
     function ensureTimerLoop() {
       const anyRunning = activeTimers.some(t => t.running);
       if (anyRunning && !timerIntervalId) {
@@ -753,6 +795,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
     }
 
     function startOrToggleStepTimer(recipe, stepIdx, seconds) {
+      unlockTimerAudio();
       const id = `${recipe.id}:${stepIdx}`;
       const existing = activeTimers.find(t => t.id === id);
       if (existing) {
@@ -784,6 +827,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
     }
 
     function startOvenPreheatTimer(recipe, minutes, temp) {
+      unlockTimerAudio();
       const id = `${recipe.id}:preheat`;
       const sec = Math.max(1, Math.round(minutes * 60));
       const existing = activeTimers.find(t => t.id === id);
@@ -809,17 +853,22 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
 
     function tickAllTimers() {
       let justFinished = [];
+      let shouldAlarm = false;
       activeTimers.forEach(t => {
         if (t.running) {
           t.remaining -= 1;
           if (t.remaining === 0) {
             justFinished.push(`${t.recipeTitle} · ${t.action} 완료`);
+            shouldAlarm = true;
+          } else if (t.remaining < 0 && Math.abs(t.remaining) % 10 === 0) {
+            shouldAlarm = true;
           }
         }
       });
       ensureTimerLoop();
       renderTimerDock();
       updateInlineStepTimerBadges();
+      if (shouldAlarm) playTimerAlarm();
       if (justFinished.length > 0) {
         showToast(justFinished[0]);
       }
@@ -964,11 +1013,15 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
     // 6. VIEW NAVIGATION & RENDERING
     // =========================================================================
     function switchView(viewName, recipeId) {
+      const prevView = state.view;
+      if (viewName === 'detail' && (prevView === 'list' || prevView === 'active')) {
+        state.returnView = prevView;
+      }
       state.view = viewName;
       if (recipeId !== undefined) {
         state.activeRecipeId = recipeId;
         state.scaleFactor = state.savedScales[recipeId] || 1;
-        state.customOverrides = {};
+        state.customOverrides = { ...(state.savedOverrides[recipeId] || {}) };
         state.linkEnabled = true;
         const r = state.recipes.find(x => x.id === recipeId);
         state.allIngOpen = true;
@@ -1028,7 +1081,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
         btnBack.classList.add('hidden');
         btnBack.classList.remove('md:hidden');
         btnCart.classList.add('hidden');
-        btnWake.classList.add('hidden');
+        btnWake.classList.toggle('hidden', viewName !== 'list' && viewName !== 'active');
         btnRaw.classList.add('hidden');
         if (viewName === 'list') {
           titleEl.textContent = 'CookLog';
@@ -1071,7 +1124,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
     }
 
     function updateSelectedRecipeHighlight() {
-      const selectedId = state.currentView === 'detail' ? state.activeRecipeId : null;
+      const selectedId = state.view === 'detail' ? state.activeRecipeId : null;
       document.querySelectorAll('#recipeCardsContainer [data-open-recipe]').forEach(card => {
         const isSel = selectedId && card.getAttribute('data-open-recipe') === selectedId;
         card.classList.toggle('md:ring-2', Boolean(isSel));
@@ -1082,14 +1135,29 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
 
     // --- RENDER LIST VIEW ---
     function renderListView() {
-      // Always pin 전체 and 베이킹 first
+      // Always pin 전체 and 베이킹 first; show 1-row collapsed + expand toggle so PC/mobile can pick any tag
       const tagSet = new Set(['전체', '베이킹']);
       state.recipes.forEach(r => r.tags.forEach(t => tagSet.add(t)));
+      const allCats = Array.from(tagSet);
+      const COLLAPSED_LIMIT = 4;
+      const needsToggle = allCats.length > COLLAPSED_LIMIT;
+      let visibleCats = allCats;
+      if (needsToggle && !state.catExpanded) {
+        visibleCats = allCats.slice(0, COLLAPSED_LIMIT);
+        if (!visibleCats.includes(state.activeCategory) && allCats.includes(state.activeCategory)) {
+          visibleCats = [...visibleCats.slice(0, COLLAPSED_LIMIT - 1), state.activeCategory];
+        }
+      }
+      const hiddenCount = allCats.length - visibleCats.length;
       const filterBar = document.getElementById('categoryFilterBar');
-      filterBar.innerHTML = Array.from(tagSet).map(cat => {
+      const pillsHtml = visibleCats.map(cat => {
         const active = state.activeCategory === cat;
         return `<button data-cat="${escapeHtml(cat)}" class="cat-pill shrink-0 text-xs px-3 py-1.5 rounded-full font-medium transition ${active ? 'bg-stone-900 text-white' : 'bg-white border border-stone-200 text-stone-600 hover:bg-stone-100'}">${escapeHtml(cat)}</button>`;
       }).join('');
+      const toggleHtml = needsToggle
+        ? `<button data-toggle-cats="1" class="shrink-0 text-xs px-2.5 py-1.5 rounded-full font-semibold bg-stone-100 border border-stone-200 text-stone-600 hover:bg-stone-200 transition">${state.catExpanded ? '접기' : `+${hiddenCount}`}</button>`
+        : '';
+      filterBar.innerHTML = pillsHtml + toggleHtml;
 
       const q = state.searchQuery.trim().toLowerCase();
       const filtered = state.recipes.filter(r => {
@@ -1165,6 +1233,12 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
         const nextIdx = r.steps.findIndex((_, idx) => !checks[idx]);
         const nextStep = nextIdx >= 0 ? r.steps[nextIdx] : null;
         const scale = state.savedScales[r.id] || 1;
+        const recipeOverrides = state.savedOverrides[r.id] || {};
+        const hasOverrides = Object.keys(recipeOverrides).length > 0;
+        const isScaled = Math.abs(scale - 1) > 0.001;
+        const scaleLabel = hasOverrides
+          ? '개별수정'
+          : (isScaled ? `${Number.isInteger(scale) ? scale : Number(scale.toFixed(2))}x` : '');
         const scaledTotal = r.baseTotalGrams * scale;
         const oven = state.ovenSettings[r.id] || r.ovenDefault;
 
@@ -1189,9 +1263,11 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
           const durSec = extractDurationSeconds(nextStep.meta);
           const activeTimer = activeTimers.find(t => t.id === `${r.id}:${nextIdx}`);
           const ingRowsHtml = nextStep.ingredients.length > 0
-            ? `<div class="grid grid-cols-2 gap-x-3 gap-y-1 pt-1">${nextStep.ingredients.map(ing => {
+            ? `<div class="grid grid-cols-2 gap-x-3 gap-y-1 pt-1">${nextStep.ingredients.map((ing, ii) => {
+                const ov = recipeOverrides[`${nextIdx}-${ii}`];
+                const amt = ov !== undefined ? ov : (ing.baseAmount * scale);
                 const qty = ing.scalable
-                  ? `${formatGrams(ing.baseAmount * scale)}${ing.unit}`
+                  ? `${formatGrams(amt)}${ing.unit}`
                   : escapeHtml(ing.fixedText || '적당량');
                 return `
                   <div class="flex items-center justify-between gap-1 text-xs">
@@ -1217,6 +1293,11 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
               </div>
               ${nextStep.meta ? `<div class="px-2.5 py-1.5 rounded-xl bg-stone-50 border border-stone-200/70 text-xs font-medium text-stone-700 leading-snug">${escapeHtml(nextStep.meta)}</div>` : ''}
               ${ingRowsHtml}
+              ${nextStep.memos && nextStep.memos.length > 0 ? `
+                <div class="rounded-xl bg-amber-50 border border-amber-200 border-l-4 border-l-amber-500 px-2.5 py-2 space-y-1">
+                  ${nextStep.memos.map(m => `<p class="text-xs font-medium text-amber-950 leading-relaxed"><span class="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500 text-white mr-1.5 align-middle">메모</span>${escapeHtml(m)}</p>`).join('')}
+                </div>
+              ` : ''}
             </div>
           `;
         } else {
@@ -1226,7 +1307,10 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
         return `
           <article data-open-recipe="${escapeHtml(r.id)}" class="cursor-pointer bg-white border border-stone-200 rounded-2xl p-4 hover:border-stone-400 transition space-y-2.5">
             <div class="flex items-center justify-between gap-2">
-              <h2 class="text-base font-bold text-stone-900 truncate">${escapeHtml(r.title)}</h2>
+              <div class="flex items-center gap-1.5 min-w-0">
+                <h2 class="text-base font-bold text-stone-900 truncate">${escapeHtml(r.title)}</h2>
+                ${scaleLabel ? `<span class="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 num-input">${escapeHtml(scaleLabel)}</span>` : ''}
+              </div>
               <button data-remove-cart="${escapeHtml(r.id)}" class="shrink-0 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 hover:bg-stone-200">빼기</button>
             </div>
 
@@ -1363,6 +1447,18 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
 
       state.savedScales[recipe.id] = state.scaleFactor;
       safeStorageSet(STORAGE_KEY_SCALES, state.savedScales);
+      if (Object.keys(state.customOverrides).length > 0) {
+        state.savedOverrides[recipe.id] = { ...state.customOverrides };
+      } else {
+        delete state.savedOverrides[recipe.id];
+      }
+      safeStorageSet(STORAGE_KEY_OVERRIDES, state.savedOverrides);
+      if (Object.keys(state.customOverrides).length > 0) {
+        state.savedOverrides[recipe.id] = { ...state.customOverrides };
+      } else {
+        delete state.savedOverrides[recipe.id];
+      }
+      safeStorageSet(STORAGE_KEY_OVERRIDES, state.savedOverrides);
       const hasOverrides = Object.keys(state.customOverrides).length > 0;
       const isModified = Math.abs(state.scaleFactor - 1) > 0.001 || hasOverrides;
       const scaleBadge = document.getElementById('scaleBadge');
@@ -1646,7 +1742,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
       });
 
       // Back Button
-      document.getElementById('btnBack').addEventListener('click', () => switchView('list'));
+      document.getElementById('btnBack').addEventListener('click', () => switchView(state.returnView || 'list'));
       const btnDesktopBack = document.getElementById('btnDesktopBackToActive');
       if (btnDesktopBack) btnDesktopBack.addEventListener('click', () => switchView('list'));
 
@@ -1665,9 +1761,15 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
         renderListView();
       });
       document.getElementById('categoryFilterBar').addEventListener('click', e => {
+        if (e.target.closest('[data-toggle-cats]')) {
+          state.catExpanded = !state.catExpanded;
+          renderListView();
+          return;
+        }
         const btn = e.target.closest('.cat-pill');
         if (!btn) return;
         state.activeCategory = btn.getAttribute('data-cat');
+        state.catExpanded = false;
         renderListView();
       });
 
@@ -1680,7 +1782,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules)
           toggleCart(tid);
           renderListView();
           renderActiveView();
-          if (state.currentView === 'detail' && state.activeRecipeId === tid) {
+          if (state.view === 'detail' && state.activeRecipeId === tid) {
             renderDetailView();
           }
           return;
