@@ -7,11 +7,13 @@ const mdModules = import.meta.glob('../data/*.md', {
   eager: true
 });
 
-const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
-  const filename = filePath.split('/').pop() || 'recipe.md';
-  const id = 'file-' + filename.replace(/\.md$/i, '');
-  return { id, filename, raw };
-});
+const INITIAL_MD_RECIPES = Object.entries(mdModules)
+  .sort(([a], [b]) => a.localeCompare(b, 'ko'))
+  .map(([filePath, raw]) => {
+    const filename = filePath.split('/').pop() || 'recipe.md';
+    const id = 'file-' + filename.replace(/\.md$/i, '');
+    return { id, filename, raw: typeof raw === 'string' ? raw : '' };
+  });
 
 // =========================================================================
     // 1. 42-TAG MASTER DICTIONARY (6-COLOR SYSTEM + CULINARY POPUP GUIDES)
@@ -293,7 +295,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
     // =========================================================================
     // 2. SAMPLE data/*.md RECIPES
     // =========================================================================
-    // INITIAL_MD_RECIPES loaded via import.meta.glob at top of file
+    // INITIAL_MD_RECIPES loaded from ../data/*.md via Vite import.meta.glob above
 
     // =========================================================================
     // 3. MARKDOWN PARSER (data/*.md -> Structured Recipe Object)
@@ -536,7 +538,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
       checkedSteps: safeStorageGet(STORAGE_KEY_CHECKS, {}),
       checkedPrep: {},
       allIngOpen: true,
-      activeCart: safeStorageGet(STORAGE_KEY_CART, []),
+      activeCart: safeStorageGet(STORAGE_KEY_CART, ['braised-short-ribs', 'sourdough-country-loaf']),
       ovenSettings: safeStorageGet(STORAGE_KEY_OVEN, {}),
       savedScales: safeStorageGet(STORAGE_KEY_SCALES, {}),
       ovenPanelOpen: false,
@@ -604,14 +606,18 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
     }
 
     function updateNavCartBadge() {
-      const badge = document.getElementById('navActiveBadge');
       const count = state.activeCart.filter(id => state.recipes.some(r => r.id === id)).length;
-      if (count > 0) {
-        badge.textContent = String(count);
-        badge.classList.remove('hidden');
-      } else {
-        badge.classList.add('hidden');
+      const badge = document.getElementById('navActiveBadge');
+      if (badge) {
+        if (count > 0) {
+          badge.textContent = String(count);
+          badge.classList.remove('hidden');
+        } else {
+          badge.classList.add('hidden');
+        }
       }
+      const deskCount = document.getElementById('desktopActiveCount');
+      if (deskCount) deskCount.textContent = String(count);
     }
 
     function loadAllRecipes() {
@@ -768,7 +774,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
       ensureTimerLoop();
       renderTimerDock();
       updateInlineStepTimerBadges();
-      if (state.view === 'active') renderActiveView();
+      if (state.view === 'active' || state.view === 'list') renderActiveView();
     }
 
     function startOvenPreheatTimer(recipe, minutes, temp) {
@@ -991,6 +997,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
         if (viewName === 'list') {
           titleEl.textContent = 'CookLog';
           renderListView();
+          renderActiveView();
         } else if (viewName === 'active') {
           titleEl.textContent = '진행중';
           renderActiveView();
@@ -1004,14 +1011,20 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
       }
       updateNavCartBadge();
 
-      // Update bottom nav styling
+      // Update mobile & desktop nav styling
       document.querySelectorAll('.nav-btn').forEach(btn => {
         const target = btn.getAttribute('data-nav');
         const active = (viewName === target) || (viewName === 'detail' && target === 'list');
+        const isDesktopBtn = Boolean(btn.closest('header'));
         btn.classList.toggle('text-stone-900', active);
         btn.classList.toggle('font-semibold', active);
-        btn.classList.toggle('text-stone-400', !active);
+        btn.classList.toggle('text-stone-400', !active && !isDesktopBtn);
+        btn.classList.toggle('text-stone-500', !active && isDesktopBtn);
         btn.classList.toggle('font-medium', !active);
+        if (isDesktopBtn) {
+          btn.classList.toggle('bg-white', active);
+          btn.classList.toggle('shadow-sm', active);
+        }
       });
 
       window.scrollTo({ top: 0, behavior: 'instant' });
@@ -1076,19 +1089,23 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
       }).join('');
     }
 
-    // --- RENDER ACTIVE (진행중) VIEW ---
+    // --- RENDER ACTIVE (진행중) VIEW (Mobile tab + Desktop right panel) ---
     function renderActiveView() {
-      const container = document.getElementById('activeRecipesContainer');
+      const containers = [
+        document.getElementById('activeRecipesContainer'),
+        document.getElementById('desktopActivePanelContainer')
+      ].filter(Boolean);
       const activeRecipes = state.activeCart
         .map(id => state.recipes.find(r => r.id === id))
         .filter(Boolean);
 
       if (activeRecipes.length === 0) {
-        container.innerHTML = `<div class="bg-white border border-stone-200 rounded-2xl p-10 text-center text-sm text-stone-400">담은 레시피가 없습니다.</div>`;
+        const emptyHtml = `<div class="bg-white border border-dashed border-stone-300 rounded-2xl p-10 text-center text-sm text-stone-400">담은 레시피가 없습니다.</div>`;
+        containers.forEach(c => { c.innerHTML = emptyHtml; });
         return;
       }
 
-      container.innerHTML = activeRecipes.map(r => {
+      const cardsHtml = activeRecipes.map(r => {
         const checks = state.checkedSteps[r.id] || {};
         const doneCount = r.steps.reduce((acc, _, idx) => acc + (checks[idx] ? 1 : 0), 0);
         const pct = r.steps.length > 0 ? Math.round((doneCount / r.steps.length) * 100) : 0;
@@ -1175,6 +1192,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
           </article>
         `;
       }).join('');
+      containers.forEach(c => { c.innerHTML = cardsHtml; });
     }
 
     // --- RENDER DETAIL VIEW ---
@@ -1586,6 +1604,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
           e.stopPropagation();
           toggleCart(cartBtn.getAttribute('data-toggle-cart'));
           renderListView();
+          renderActiveView();
           return;
         }
         const card = e.target.closest('[data-open-recipe]');
@@ -1593,8 +1612,8 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
         switchView('detail', card.getAttribute('data-open-recipe'));
       });
 
-      // Active (진행중) View: Step prev/next/reset, inline timer, remove, or open recipe
-      document.getElementById('activeRecipesContainer').addEventListener('click', e => {
+      // Shared Active (진행중) handler for mobile tab + desktop right panel
+      function handleActiveContainerClick(e) {
         if (e.target.closest('[data-open-tag]')) {
           e.stopPropagation();
           return;
@@ -1603,6 +1622,7 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
         if (rmBtn) {
           e.stopPropagation();
           toggleCart(rmBtn.getAttribute('data-remove-cart'));
+          renderListView();
           renderActiveView();
           return;
         }
@@ -1659,7 +1679,9 @@ const INITIAL_MD_RECIPES = Object.entries(mdModules).map(([filePath, raw]) => {
         const card = e.target.closest('[data-open-recipe]');
         if (!card) return;
         switchView('detail', card.getAttribute('data-open-recipe'));
-      });
+      }
+      document.getElementById('activeRecipesContainer').addEventListener('click', handleActiveContainerClick);
+      document.getElementById('desktopActivePanelContainer').addEventListener('click', handleActiveContainerClick);
 
       // Detail Header Cart Toggle
       document.getElementById('btnDetailCart').addEventListener('click', () => {
